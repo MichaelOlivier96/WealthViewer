@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { sqliteClient } from './db/sqliteClient'
 import { useStagingStore } from './store/useStagingStore';
 import { pdfProcessor, specificProcessors } from './processors/pdfProcessor.js';
@@ -7,7 +7,8 @@ import { customCsvProcessor } from './processors/customCsvProcessor.js';
 import { 
   Edit2, Trash2, Check, X, Plus, AlertCircle, 
   ChevronDown, ChevronUp, LayoutDashboard, 
-  PlusCircle, History, ShieldCheck, Wallet, Tag, ArrowLeftRight, Gem 
+  PlusCircle, History, ShieldCheck, Wallet, Tag, ArrowLeftRight, Gem,
+  Upload, AlertTriangle
 } from 'lucide-react';
 import { Dashboard } from './components/Dashboard';
 import { RulesManager } from './components/RulesManager';
@@ -29,7 +30,23 @@ function App() {
   const [filterCategory, setFilterCategory] = useState('All');
   const [showAddModal, setShowAddModal] = useState(false);
   const [newTransaction, setNewTransaction] = useState({ date: '', description: '', category_id: 'Uncategorized', amount: 0, is_transfer: false });
+  const [fileError, setFileError] = useState(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef(null);
   const dbReady = dbStatus === 'Ready'
+
+  // Prevent browser window from opening dropped files if dropped outside target area
+  useEffect(() => {
+    const preventDragDefaults = (e) => {
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', preventDragDefaults);
+    window.addEventListener('drop', preventDragDefaults);
+    return () => {
+      window.removeEventListener('dragover', preventDragDefaults);
+      window.removeEventListener('drop', preventDragDefaults);
+    };
+  }, []);
 
   useEffect(() => {
     async function initDb() {
@@ -156,71 +173,119 @@ function App() {
     }
   };
 
-  const handleFNBImport = async (e) => {
-    console.log('FNB Import triggered.');
-    const file = e.target.files[0];
+  const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB limit
+
+  const processImportFile = async (file) => {
     if (!file) return;
-    if (pendingTransactions.length > 0) {
-      alert('Please clear or commit the current transactions before importing a new file.');
+    setFileError(null);
+
+    // 1. Enforce size limit (10MB)
+    if (file.size > MAX_FILE_SIZE) {
+      setFileError(`File size exceeds 10MB limit (${(file.size / (1024 * 1024)).toFixed(2)} MB). Please select a smaller file.`);
       return;
     }
-    useStagingStore.getState().setImportLogs(['⏳ File selected, reading...']);
-    const arrayBuffer = await file.arrayBuffer();
-    try {
-      const result = await pdfProcessor.process(arrayBuffer, selectedPdfType);
-      addTransactions(result.transactions);
-      if (result.balances) setBalances(result.balances);
-      if (result.logs) {
-        useStagingStore.getState().setImportLogs(result.logs);
-        if (result.transactions.length === 0) setShowDebug(true);
+
+    // 2. Prevent importing while pending transactions exist
+    if (pendingTransactions.length > 0) {
+      setFileError('Please clear or commit current pending transactions before importing a new file.');
+      return;
+    }
+
+    const fileName = file.name.toLowerCase();
+    const isCsvSource = selectedPdfType === 'absa_csv' || selectedPdfType === 'custom_csv';
+
+    // 3. Format validation
+    if (isCsvSource && !fileName.endsWith('.csv')) {
+      setFileError('Invalid file format. The selected statement source requires a .csv file.');
+      return;
+    }
+    if (!isCsvSource && !fileName.endsWith('.pdf')) {
+      setFileError('Invalid file format. The selected statement source requires a .pdf file.');
+      return;
+    }
+
+    // 4. Process file based on selected parser
+    if (selectedPdfType === 'absa_csv') {
+      const reader = new FileReader();
+      reader.onload = async (event) => {
+        try {
+          const text = event.target.result;
+          const result = await absaProcessor.process(text);
+          addTransactions(result.transactions);
+        } catch (err) {
+          console.error('Import Error:', err);
+          setFileError('Import Error: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    } else if (selectedPdfType === 'custom_csv') {
+      const reader = new FileReader();
+      reader.onload = async (event) => {
+        try {
+          const text = event.target.result;
+          const result = await customCsvProcessor.process(text);
+          addTransactions(result.transactions);
+        } catch (err) {
+          console.error('Import Error:', err);
+          setFileError('Import Error: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    } else {
+      useStagingStore.getState().setImportLogs(['⏳ File selected, reading...']);
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await pdfProcessor.process(arrayBuffer, selectedPdfType);
+        addTransactions(result.transactions);
+        if (result.balances) setBalances(result.balances);
+        if (result.logs) {
+          useStagingStore.getState().setImportLogs(result.logs);
+          if (result.transactions.length === 0) setShowDebug(true);
+        }
+      } catch (err) {
+        console.error('Import Error:', err);
+        useStagingStore.getState().setImportLogs([`❌ Import Error: ${err.message}`]);
+        setFileError('Import Error: ' + err.message);
+        setShowDebug(true);
       }
-    } catch (err) {
-      console.error('Import Error:', err);
-      useStagingStore.getState().setImportLogs([`❌ Import Error: ${err.message}`]);
-      setShowDebug(true);
     }
   };
 
-  const handleABSAImport = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (pendingTransactions.length > 0) {
-      alert('Please clear or commit the current transactions before importing a new file.');
-      return;
+  const handleFileInputChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processImportFile(file);
+      e.target.value = '';
     }
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const text = event.target.result;
-        const result = await absaProcessor.process(text);
-        addTransactions(result.transactions);
-      } catch (err) {
-        console.error('Import Error:', err);
-        alert('Import Error: ' + err.message);
-      }
-    };
-    reader.readAsText(file);
   };
 
-  const handleCustomCSVImport = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (pendingTransactions.length > 0) {
-      alert('Please clear or commit the current transactions before importing a new file.');
-      return;
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragEnter = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      processImportFile(files[0]);
     }
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const text = event.target.result;
-        const result = await customCsvProcessor.process(text);
-        addTransactions(result.transactions);
-      } catch (err) {
-        console.error('Import Error:', err);
-        alert('Import Error: ' + err.message);
-      }
-    };
-    reader.readAsText(file);
   };
 
   const filteredTransactions = transactions.filter(tx => {
@@ -315,35 +380,89 @@ function App() {
                 <PlusCircle size={18} className="text-sky-400" />
                 Add New Transactions
               </h3>
+
+              {fileError && (
+                <div className="flex items-center justify-between p-4 mb-6 bg-rose-500/10 border border-rose-500/30 rounded-2xl text-rose-300 text-sm animate-slide-up">
+                  <div className="flex items-center gap-3">
+                    <AlertTriangle size={18} className="text-rose-400 shrink-0" />
+                    <span>{fileError}</span>
+                  </div>
+                  <button 
+                    onClick={() => setFileError(null)} 
+                    className="p-1 hover:bg-rose-500/20 rounded-lg transition-colors text-rose-400 hover:text-rose-200"
+                    title="Dismiss"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              )}
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-
-                <div className="p-6 bg-slate-800/30 rounded-2xl border border-slate-800/50 hover:border-slate-700 transition-colors">
-                  <label className="block text-sm font-medium text-slate-400 mb-3">Statement Source</label>
-                  <select 
-                    value={selectedPdfType}
-                    onChange={(e) => setSelectedPdfType(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white outline-none focus:ring-2 focus:ring-sky-500/50"
-                  >
-                    {Object.entries(specificProcessors).map(([id, p]) => (
-                      <option key={id} value={id}>{p.name}</option>
-                    ))}
-                    <option value="absa_csv">ABSA CSV</option>
-                    <option value="custom_csv">Custom CSV (Clean Data)</option>
-                  </select>
+                <div className="p-6 bg-slate-800/30 rounded-2xl border border-slate-800/50 hover:border-slate-700 transition-colors flex flex-col justify-between">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-400 mb-2">Statement Source</label>
+                    <p className="text-xs text-slate-500 mb-4">Select your bank or format to apply the correct extraction rules.</p>
+                    <select 
+                      value={selectedPdfType}
+                      onChange={(e) => {
+                        setSelectedPdfType(e.target.value);
+                        setFileError(null);
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white outline-none focus:ring-2 focus:ring-sky-500/50"
+                    >
+                      {Object.entries(specificProcessors).map(([id, p]) => (
+                        <option key={id} value={id}>{p.name}</option>
+                      ))}
+                      <option value="absa_csv">ABSA CSV</option>
+                      <option value="custom_csv">Custom CSV (Clean Data)</option>
+                    </select>
+                  </div>
+                  <div className="mt-4 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-500">
+                    <span>Expected format:</span>
+                    <span className="font-semibold text-sky-400 uppercase">
+                      {selectedPdfType === 'absa_csv' || selectedPdfType === 'custom_csv' ? '.CSV' : '.PDF'}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="p-6 bg-slate-800/30 rounded-2xl border border-slate-800/50">
-                   <label className="block text-sm font-medium text-slate-400 mb-3">Select File</label>
-                   <input 
-                      type="file" 
-                      onChange={
-                        selectedPdfType === 'absa_csv' ? handleABSAImport :
-                        selectedPdfType === 'custom_csv' ? handleCustomCSVImport :
-                        handleFNBImport
-                      }
-                      className="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-sky-500/10 file:text-sky-400 hover:file:bg-sky-500/20 transition-all"
-                    />
+                <div 
+                  onDragOver={handleDragOver}
+                  onDragEnter={handleDragEnter}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`relative p-6 rounded-2xl border-2 border-dashed transition-all cursor-pointer flex flex-col items-center justify-center text-center group min-h-[170px] ${
+                    isDragging 
+                      ? 'border-sky-400 bg-sky-500/10 shadow-lg shadow-sky-500/10 scale-[1.01]' 
+                      : 'border-slate-700/70 bg-slate-800/20 hover:border-slate-600 hover:bg-slate-800/40'
+                  }`}
+                >
+                  <input 
+                    ref={fileInputRef}
+                    type="file" 
+                    accept={selectedPdfType === 'absa_csv' || selectedPdfType === 'custom_csv' ? ".csv" : ".pdf"}
+                    onChange={handleFileInputChange}
+                    className="hidden"
+                  />
+                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center mb-3 transition-colors ${
+                    isDragging ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800 text-slate-400 group-hover:text-sky-400 group-hover:bg-slate-700/50'
+                  }`}>
+                    <Upload size={22} className={isDragging ? 'animate-bounce' : ''} />
+                  </div>
+                  <p className="text-sm font-medium text-slate-200 mb-1">
+                    {isDragging ? 'Drop your statement file here' : 'Drag & drop bank statement here'}
+                  </p>
+                  <p className="text-xs text-slate-500 mb-3">
+                    or <span className="text-sky-400 underline decoration-sky-400/40 group-hover:decoration-sky-400">browse from computer</span>
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+                      Max 10MB
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 uppercase">
+                      {selectedPdfType === 'absa_csv' || selectedPdfType === 'custom_csv' ? 'CSV only' : 'PDF only'}
+                    </span>
+                  </div>
                 </div>
               </div>
               
