@@ -104,6 +104,12 @@ const start = async () => {
             sql: `
               ALTER TABLE categories ADD COLUMN type TEXT DEFAULT 'expense';
             `
+          },
+          {
+            version: 8,
+            sql: `
+              ALTER TABLE accounts ADD COLUMN last_updated TEXT DEFAULT '2026/08';
+            `
           }
         ];
 

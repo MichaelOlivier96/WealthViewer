@@ -71,9 +71,20 @@ export function AccountManager() {
       
       // Store as cents
       const cents = Math.round(parseFloat(amount) * 100);
+
+      // Automatically align with the month of the latest recorded ledger entries
+      const latestTx = await sqliteClient.query('SELECT MAX(date) as maxDate FROM transactions');
+      let targetMonthStr = '';
+      if (latestTx?.[0]?.maxDate) {
+        targetMonthStr = latestTx[0].maxDate.substring(0, 7);
+      } else {
+        const now = new Date();
+        targetMonthStr = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}`;
+      }
+
       await sqliteClient.execute(
-        'UPDATE accounts SET previous_balance = ?, current_balance = ? WHERE id = ?',
-        [oldCents, cents, id]
+        'UPDATE accounts SET previous_balance = ?, current_balance = ?, last_updated = ? WHERE id = ?',
+        [oldCents, cents, targetMonthStr, id]
       );
       setEditingBalanceId(null);
       loadAccounts();
