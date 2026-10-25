@@ -1,6 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { sqliteClient } from '../db/sqliteClient';
-import { Wallet, Plus, Trash2, CreditCard, PiggyBank, ShieldCheck, Save, Edit2 } from 'lucide-react';
+import { 
+  Wallet, 
+  Plus, 
+  Trash2, 
+  CreditCard, 
+  PiggyBank, 
+  ShieldCheck, 
+  Check, 
+  X, 
+  Settings, 
+  Pencil, 
+  AlertTriangle 
+} from 'lucide-react';
 
 const SUBTYPES = {
   checkings: ['General', 'Joint', 'Business'],
@@ -15,11 +27,17 @@ export function AccountManager() {
   const [newName, setNewName] = useState('');
   const [newType, setNewType] = useState('checkings');
   const [newSubType, setNewSubType] = useState('General');
+  
+  // Balance editing
   const [editingBalanceId, setEditingBalanceId] = useState(null);
   const [tempBalance, setTempBalance] = useState('');
   
-  const [editingAccountId, setEditingAccountId] = useState(null);
+  // Account details editing (Cog / Settings modal)
+  const [editingAccount, setEditingAccount] = useState(null);
   const [editDetails, setEditDetails] = useState({ name: '', type: 'checkings', account_type: 'General' });
+
+  // Safety check for account deletion modal
+  const [accountToDelete, setAccountToDelete] = useState(null);
 
   const loadAccounts = async () => {
     const rows = await sqliteClient.query('SELECT * FROM accounts ORDER BY name ASC');
@@ -28,6 +46,18 @@ export function AccountManager() {
 
   useEffect(() => {
     loadAccounts();
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setEditingAccount(null);
+        setAccountToDelete(null);
+        setEditingBalanceId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
   useEffect(() => {
@@ -49,14 +79,16 @@ export function AccountManager() {
     }
   };
 
-  const deleteAccount = async (id) => {
-    if (id === 'default_account') {
+  const confirmDeleteAccount = async () => {
+    if (!accountToDelete) return;
+    if (accountToDelete.id === 'default_account') {
       alert('Cannot delete the default account.');
+      setAccountToDelete(null);
       return;
     }
-    if (!confirm('Are you sure? This will NOT delete transactions, but they will become unlinked.')) return;
     try {
-      await sqliteClient.execute('DELETE FROM accounts WHERE id = ?', [id]);
+      await sqliteClient.execute('DELETE FROM accounts WHERE id = ?', [accountToDelete.id]);
+      setAccountToDelete(null);
       loadAccounts();
     } catch (err) {
       alert('Delete failed: ' + err.message);
@@ -94,7 +126,7 @@ export function AccountManager() {
   };
 
   const startEditDetails = (acc) => {
-    setEditingAccountId(acc.id);
+    setEditingAccount(acc);
     setEditDetails({ 
       name: acc.name, 
       type: acc.type, 
@@ -108,12 +140,13 @@ export function AccountManager() {
   };
 
   const saveEditDetails = async () => {
+    if (!editingAccount) return;
     try {
       await sqliteClient.execute(
         'UPDATE accounts SET name = ?, type = ?, account_type = ? WHERE id = ?',
-        [editDetails.name, editDetails.type, editDetails.account_type, editingAccountId]
+        [editDetails.name, editDetails.type, editDetails.account_type, editingAccount.id]
       );
-      setEditingAccountId(null);
+      setEditingAccount(null);
       loadAccounts();
     } catch (err) {
       alert('Failed to save account details: ' + err.message);
@@ -178,110 +211,243 @@ export function AccountManager() {
 
         {/* Account List */}
         <div className="grid grid-cols-1 gap-4">
-          {accounts.map(acc => (
-            <div key={acc.id} className="p-6 bg-slate-950/50 rounded-2xl border border-slate-800 flex items-center justify-between hover:border-slate-700 transition-all group">
-              {editingAccountId === acc.id ? (
-                <div className="flex items-center gap-4 flex-1">
-                  <div className="w-12 h-12 rounded-xl bg-slate-900 flex items-center justify-center text-sky-400">
-                    <Edit2 size={24} />
+          {accounts.map(acc => {
+            // Case 1: Account Settings (Cog) Form In-Place
+            if (editingAccount?.id === acc.id) {
+              return (
+                <div 
+                  key={acc.id} 
+                  className="p-6 bg-slate-900 rounded-2xl border-2 border-sky-500/60 shadow-2xl animate-slide-up"
+                >
+                  <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-800">
+                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                      <Settings className="text-sky-400" size={20} />
+                      Account Settings: <span className="text-sky-400 font-mono">{acc.name}</span>
+                    </h3>
+                    <button 
+                      onClick={() => setEditingAccount(null)} 
+                      className="text-slate-500 hover:text-slate-300 transition-colors p-1"
+                      title="Close (Esc)"
+                    >
+                      <X size={20} />
+                    </button>
                   </div>
-                  <div className="flex gap-3 flex-1">
-                    <input 
-                      type="text" 
-                      value={editDetails.name} 
-                      onChange={e => setEditDetails({...editDetails, name: e.target.value})}
-                      className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-2 text-white outline-none flex-1"
-                    />
-                    <select 
-                      value={editDetails.type}
-                      onChange={handleEditTypeChange}
-                      className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-2 text-white outline-none w-32"
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Account Name</label>
+                      <input 
+                        type="text" 
+                        value={editDetails.name} 
+                        onChange={e => setEditDetails({...editDetails, name: e.target.value})}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') saveEditDetails();
+                        }}
+                        autoFocus
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white outline-none focus:ring-2 focus:ring-sky-500/50"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Type</label>
+                      <select 
+                        value={editDetails.type}
+                        onChange={handleEditTypeChange}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white outline-none focus:ring-2 focus:ring-sky-500/50"
+                      >
+                        <option value="checkings">Checkings</option>
+                        <option value="savings">Savings</option>
+                        <option value="credit">Credit Card</option>
+                        <option value="investment">Investment</option>
+                        <option value="loan">Loan</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Sub-Type</label>
+                      <select 
+                        value={editDetails.account_type}
+                        onChange={e => setEditDetails({...editDetails, account_type: e.target.value})}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white outline-none focus:ring-2 focus:ring-sky-500/50"
+                      >
+                        {(SUBTYPES[editDetails.type] || ['General']).map(st => (
+                          <option key={st} value={st}>{st}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-3 pt-2">
+                    <button 
+                      onClick={() => setEditingAccount(null)}
+                      className="px-5 py-2.5 text-sm text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors"
                     >
-                      <option value="checkings">Checkings</option>
-                      <option value="savings">Savings</option>
-                      <option value="credit">Credit Card</option>
-                      <option value="investment">Investment</option>
-                      <option value="loan">Loan</option>
-                    </select>
-                    <select 
-                      value={editDetails.account_type}
-                      onChange={e => setEditDetails({...editDetails, account_type: e.target.value})}
-                      className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-2 text-white outline-none w-40"
+                      Cancel
+                    </button>
+                    <button 
+                      onClick={saveEditDetails}
+                      className="px-5 py-2.5 text-sm bg-sky-500 hover:bg-sky-600 text-white font-bold rounded-xl shadow-lg shadow-sky-500/20 transition-all flex items-center gap-2"
                     >
-                      {(SUBTYPES[editDetails.type] || ['General']).map(st => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
-                    <button onClick={saveEditDetails} className="px-4 py-2 bg-emerald-500 text-white rounded-xl shadow-lg shadow-emerald-500/20"><Save size={18} /></button>
-                    <button onClick={() => setEditingAccountId(null)} className="px-4 py-2 text-slate-400">Cancel</button>
+                      <Check size={16} /> Save Changes
+                    </button>
                   </div>
                 </div>
-              ) : (
+              );
+            }
+
+            // Case 2: Safety Confirmation (Trash) In-Place
+            if (accountToDelete?.id === acc.id) {
+              return (
+                <div 
+                  key={acc.id} 
+                  className="p-6 bg-slate-900 rounded-2xl border-2 border-rose-500/60 shadow-2xl animate-slide-up"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-rose-500/10 flex items-center justify-center shrink-0 text-rose-400">
+                        <AlertTriangle size={24} />
+                      </div>
+                      <div>
+                        <h4 className="text-base font-bold text-white flex items-center gap-2">
+                          Delete Account <span className="text-rose-400 font-mono">"{acc.name}"</span>?
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                          Safety check: Existing transactions will remain preserved in your ledger, but will become unlinked.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                      <button 
+                        onClick={() => setAccountToDelete(null)}
+                        className="px-4 py-2.5 text-sm text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      <button 
+                        onClick={confirmDeleteAccount}
+                        className="px-5 py-2.5 text-sm bg-rose-500 hover:bg-rose-600 text-white font-bold rounded-xl shadow-lg shadow-rose-500/20 transition-all flex items-center gap-2"
+                      >
+                        <Trash2 size={16} /> Delete Account
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            // Case 3: Normal Account Row
+            const isDimmed = Boolean(editingAccount || accountToDelete);
+            return (
+              <div 
+                key={acc.id} 
+                className={`p-6 bg-slate-950/50 rounded-2xl border border-slate-800 flex items-center justify-between hover:border-slate-700 transition-all group ${
+                  isDimmed ? 'opacity-40 pointer-events-none' : ''
+                }`}
+              >
+                {/* Account Identity */}
                 <div className="flex items-center gap-4 flex-1">
                   <div className="w-12 h-12 rounded-xl bg-slate-900 flex items-center justify-center text-sky-400 group-hover:bg-sky-500/10 transition-colors">
                     {acc.type === 'credit' ? <CreditCard size={24} /> : <PiggyBank size={24} />}
                   </div>
                   <div>
-                    <div className="font-bold text-white">{acc.name}</div>
+                    <div className="font-bold text-white text-base">{acc.name}</div>
                     <div className="text-xs text-slate-500 uppercase tracking-widest">{acc.type} • {acc.account_type || 'General'}</div>
                   </div>
                 </div>
-              )}
 
-              {/* Manual Balance Tracking */}
-              <div className="flex items-center gap-4 px-6 border-l border-slate-800">
-                <div className="text-right">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Current Value</div>
-                  {editingBalanceId === acc.id ? (
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-400 text-sm">R</span>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        autoFocus
-                        value={tempBalance}
-                        onChange={e => setTempBalance(e.target.value)}
-                        className="w-48 bg-slate-900 border-2 border-sky-500/50 rounded-xl px-4 py-3 text-xl font-mono text-white outline-none shadow-2xl"
-                      />
-                      <button 
-                        onClick={() => updateBalance(acc.id, tempBalance)}
-                        className="p-3 bg-emerald-500 text-white rounded-xl hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/20"
+                {/* Balance & Action Buttons */}
+                <div className="flex items-center gap-5 px-6 border-l border-slate-800">
+                  {/* Manual Balance Tracking */}
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Current Value</div>
+                    {editingBalanceId === acc.id ? (
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-400 text-sm font-mono font-bold">R</span>
+                        <input 
+                          type="number"
+                          step="0.01"
+                          autoFocus
+                          value={tempBalance}
+                          onChange={e => setTempBalance(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') updateBalance(acc.id, tempBalance);
+                            if (e.key === 'Escape') setEditingBalanceId(null);
+                          }}
+                          className="w-36 bg-slate-900 border border-sky-500 rounded-xl px-3 py-1.5 text-base font-mono text-white outline-none focus:ring-2 focus:ring-sky-500/50 shadow-inner"
+                        />
+                        <button 
+                          onClick={() => updateBalance(acc.id, tempBalance)}
+                          title="Save balance (Enter)"
+                          className="p-2 bg-emerald-500 text-white rounded-xl hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/20"
+                        >
+                          <Check size={16} />
+                        </button>
+                        <button 
+                          onClick={() => setEditingBalanceId(null)}
+                          title="Cancel (Esc)"
+                          className="p-2 bg-slate-800 text-slate-400 hover:text-white rounded-xl hover:bg-slate-700 transition-all"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+                    ) : (
+                      <div 
+                        onClick={() => {
+                          setEditingBalanceId(acc.id);
+                          setTempBalance((acc.current_balance / 100).toFixed(2));
+                        }}
+                        className="text-lg font-mono font-bold text-sky-400 cursor-pointer hover:text-sky-300 transition-colors"
+                        title="Click to edit balance"
                       >
-                        <Save size={20} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div 
+                        R{(acc.current_balance / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </div>
+                    )}
+                  </div>
+                  
+                  {/* Action Buttons */}
+                  <div className="flex items-center gap-1 border-l border-slate-800/80 pl-4">
+                    {/* Edit Amount Button (Pencil) */}
+                    <button 
                       onClick={() => {
                         setEditingBalanceId(acc.id);
                         setTempBalance((acc.current_balance / 100).toFixed(2));
                       }}
-                      className="text-lg font-mono font-bold text-sky-400 cursor-pointer hover:text-sky-300 transition-colors"
+                      className={`p-2 rounded-xl transition-colors ${
+                        editingBalanceId === acc.id 
+                          ? 'text-sky-400 bg-sky-500/10' 
+                          : 'text-slate-500 hover:text-sky-400 hover:bg-slate-800'
+                      }`}
+                      title="Edit balance amount"
                     >
-                      R{(acc.current_balance / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </div>
-                  )}
-                </div>
-                
-                {acc.id !== 'default_account' && (
-                  <div className="flex items-center gap-2 ml-4 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button 
-                      onClick={() => startEditDetails(acc)}
-                      className="p-2 text-slate-600 hover:text-sky-400 transition-colors"
-                    >
-                      <Edit2 size={18} />
+                      <Pencil size={18} />
                     </button>
-                    <button 
-                      onClick={() => deleteAccount(acc.id)}
-                      className="p-2 text-slate-600 hover:text-rose-400 transition-colors"
-                    >
-                      <Trash2 size={18} />
-                    </button>
+
+                    {/* Account Settings Button (Cog) */}
+                    {acc.id !== 'default_account' && (
+                      <button 
+                        onClick={() => startEditDetails(acc)}
+                        className="p-2 text-slate-500 hover:text-sky-400 hover:bg-slate-800 rounded-xl transition-colors"
+                        title="Account settings (Name, Type, Category)"
+                      >
+                        <Settings size={18} />
+                      </button>
+                    )}
+
+                    {/* Delete Account Button with Safety Check (Trash) */}
+                    {acc.id !== 'default_account' && (
+                      <button 
+                        onClick={() => setAccountToDelete(acc)}
+                        className="p-2 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-xl transition-colors"
+                        title="Delete account"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -319,3 +485,5 @@ export function AccountManager() {
     </div>
   );
 }
+
+
