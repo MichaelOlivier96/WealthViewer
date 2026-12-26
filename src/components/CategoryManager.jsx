@@ -1,21 +1,25 @@
 import React, { useState } from 'react';
 import { sqliteClient } from '../db/sqliteClient';
-import { useStagingStore } from '../store/useStagingStore';
+import { useFinanceStore } from '../store/useFinanceStore';
 import { Tag, Plus, Trash2, CheckCircle2 } from 'lucide-react';
 
 export function CategoryManager() {
-  const { categories, fetchCategories } = useStagingStore();
+  const categories = useFinanceStore((s) => s.categories);
+  const loadCategories = useFinanceStore((s) => s.loadCategories);
+  const loadTransactions = useFinanceStore((s) => s.loadTransactions);
+  const loadRules = useFinanceStore((s) => s.loadRules);
   const [newName, setNewName] = useState('');
 
   const addCategory = async () => {
-    if (!newName) return;
+    const trimmed = newName.trim();
+    if (!trimmed) return;
     try {
       await sqliteClient.execute(
         'INSERT INTO categories (name) VALUES (?)',
-        [newName]
+        [trimmed]
       );
       setNewName('');
-      await fetchCategories();
+      await loadCategories();
     } catch (err) {
       alert('Failed to add category: ' + err.message);
     }
@@ -38,23 +42,15 @@ export function CategoryManager() {
         throw new Error("Critical error: 'Uncategorized' category not found in database.");
       }
 
-      // 1. Update transactions to Uncategorized
-      await sqliteClient.execute(
-        'UPDATE transactions SET category_id = ? WHERE category_id = ?',
-        [uncatId, id]
-      );
-
-      // 2. Update rules to Uncategorized
-      await sqliteClient.execute(
-        'UPDATE category_rules SET category_id = ? WHERE category_id = ?',
-        [uncatId, id]
-      );
-
-      // 3. Delete the category
-      await sqliteClient.execute('DELETE FROM categories WHERE id = ?', [id]);
+      // 1-3. Atomically reassign transactions & rules to Uncategorized, then delete category
+      await sqliteClient.batch([
+        { sql: 'UPDATE transactions SET category_id = ? WHERE category_id = ?', params: [uncatId, id] },
+        { sql: 'UPDATE category_rules SET category_id = ? WHERE category_id = ?', params: [uncatId, id] },
+        { sql: 'DELETE FROM categories WHERE id = ?', params: [id] },
+      ]);
       
-      // Refresh local store
-      await fetchCategories();
+      // Refresh shared store across categories, transactions, and rules
+      await Promise.all([loadCategories(), loadTransactions(), loadRules()]);
       alert('Category deleted and transactions re-assigned.');
     } catch (err) {
       alert('Delete failed: ' + err.message);
@@ -68,7 +64,7 @@ export function CategoryManager() {
         'UPDATE categories SET type = ? WHERE id = ?',
         [newType, id]
       );
-      await fetchCategories();
+      await loadCategories();
     } catch (err) {
       alert('Failed to update category type: ' + err.message);
     }

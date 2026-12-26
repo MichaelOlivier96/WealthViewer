@@ -110,6 +110,66 @@ const start = async () => {
             sql: `
               ALTER TABLE accounts ADD COLUMN last_updated TEXT DEFAULT '2026/08';
             `
+          },
+          {
+            version: 9,
+            sql: `
+              -- Standardize all dates to ISO 8601 (YYYY-MM-DD / YYYY-MM) for SQLite date functions and LLM queries
+              UPDATE OR IGNORE transactions SET date = REPLACE(date, '/', '-') WHERE date LIKE '%/%';
+              DELETE FROM transactions WHERE date LIKE '%/%';
+              UPDATE accounts SET last_updated = REPLACE(last_updated, '/', '-') WHERE last_updated LIKE '%/%';
+            `
+          },
+          {
+            version: 10,
+            sql: `
+              -- Feature 4 & 6: Account-bound ledger model + monthly balance snapshots
+              ALTER TABLE accounts ADD COLUMN tracking_mode TEXT DEFAULT 'manual';
+              ALTER TABLE accounts ADD COLUMN opening_balance INTEGER DEFAULT 0;
+
+              UPDATE accounts SET tracking_mode = 'ledger' WHERE id = 'default_account';
+
+              CREATE TABLE IF NOT EXISTS account_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                month TEXT NOT NULL,
+                balance INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(account_id, month),
+                FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+              );
+
+              -- Seed current balance snapshots for existing manual accounts
+              INSERT OR IGNORE INTO account_snapshots (account_id, month, balance, updated_at)
+              SELECT
+                id,
+                CASE
+                  WHEN last_updated IS NOT NULL AND LENGTH(REPLACE(last_updated, '/', '-')) = 7
+                    THEN REPLACE(last_updated, '/', '-')
+                  ELSE strftime('%Y-%m', 'now')
+                END,
+                CAST(ROUND(COALESCE(current_balance, 0)) AS INTEGER),
+                strftime('%Y-%m-%d', 'now')
+              FROM accounts
+              WHERE id != 'default_account' AND tracking_mode = 'manual';
+
+              -- Seed prior month snapshot if an existing manual account had a recorded previous_balance
+              INSERT OR IGNORE INTO account_snapshots (account_id, month, balance, updated_at)
+              SELECT
+                id,
+                strftime('%Y-%m', date(
+                  CASE
+                    WHEN last_updated IS NOT NULL AND LENGTH(REPLACE(last_updated, '/', '-')) = 7
+                      THEN REPLACE(last_updated, '/', '-')
+                    ELSE strftime('%Y-%m', 'now')
+                  END || '-01',
+                  '-1 month'
+                )),
+                CAST(ROUND(previous_balance) AS INTEGER),
+                strftime('%Y-%m-%d', 'now')
+              FROM accounts
+              WHERE id != 'default_account' AND tracking_mode = 'manual' AND COALESCE(previous_balance, 0) != 0;
+            `
           }
         ];
 
@@ -137,6 +197,19 @@ const start = async () => {
                 returnValue: 'resultRows',
                 rowMode: 'object',
               });
+              break;
+            case 'batch':
+              db.exec('BEGIN TRANSACTION');
+              try {
+                for (const stmt of payload.statements) {
+                  db.exec(stmt.sql, { bind: stmt.params });
+                }
+                db.exec('COMMIT');
+                result = { count: payload.statements.length };
+              } catch (batchErr) {
+                db.exec('ROLLBACK');
+                throw batchErr;
+              }
               break;
             case 'query':
               result = db.selectObjects(payload.sql, payload.params);

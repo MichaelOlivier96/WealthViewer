@@ -98,7 +98,7 @@ export const specificProcessors = {
         
         return {
           id: crypto.randomUUID(),
-          date: `${year}/${MONTH_MAP[monthKey]}/${dateMatch.str.match(/^\d{2}/)[0]}`,
+          date: `${year}-${MONTH_MAP[monthKey]}-${dateMatch.str.match(/^\d{2}/)[0]}`,
           raw_description: description || 'No Description',
           amount,
           category_id: categorizationEngine.categorize(description),
@@ -171,7 +171,7 @@ export const specificProcessors = {
         
         return {
           id: crypto.randomUUID(),
-          date: `${year}/${MONTH_MAP[monthKey]}/${dateMatch.str.match(/^\d{2}/)[0]}`,
+          date: `${year}-${MONTH_MAP[monthKey]}-${dateMatch.str.match(/^\d{2}/)[0]}`,
           raw_description: description || 'No Description',
           amount,
           category_id: categorizationEngine.categorize(description),
@@ -207,7 +207,7 @@ export const specificProcessors = {
 
         return {
           id: crypto.randomUUID(),
-          date: `${dateParts[1]}/${dateParts[2]}/${dateParts[3]}`,
+          date: `${dateParts[1]}-${dateParts[2]}-${dateParts[3]}`,
           raw_description: description || 'No Description',
           amount,
           category_id: categorizationEngine.categorize(description),
@@ -228,12 +228,13 @@ export const specificProcessors = {
         const debit = cleanAmount(amounts.find(it => it.x > 400)?.str);
         const credit = cleanAmount(amounts.find(it => it.x < 400 && it.x > 200)?.str);
         const dateParts = dateMatch.str.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+        const description = row.filter(it => it.x > dateMatch.x + 5 && !amounts.includes(it)).map(it => it.str).join(' ');
         return {
           id: crypto.randomUUID(),
-          date: `${dateParts[3]}/${dateParts[2]}/${dateParts[1]}`,
-          raw_description: row.filter(it => it.x > dateMatch.x + 5 && !amounts.includes(it)).map(it => it.str).join(' '),
+          date: `${dateParts[3]}-${dateParts[2]}-${dateParts[1]}`,
+          raw_description: description || 'No Description',
           amount: credit !== 0 ? credit : -Math.abs(debit),
-          category_id: categorizationEngine.categorize(''),
+          category_id: categorizationEngine.categorize(description),
           is_verified: false,
           is_transfer: false
         };
@@ -254,7 +255,7 @@ export const specificProcessors = {
         const monthKey = monthStr.charAt(0).toUpperCase() + monthStr.slice(1).toLowerCase();
         return {
           id: crypto.randomUUID(),
-          date: `${year}/${MONTH_MAP[monthKey]}/${dateMatch.str.match(/^\d{2}/)[0]}`,
+          date: `${year}-${MONTH_MAP[monthKey]}-${dateMatch.str.match(/^\d{2}/)[0]}`,
           raw_description: description || 'No Description',
           amount,
           category_id: categorizationEngine.categorize(description),

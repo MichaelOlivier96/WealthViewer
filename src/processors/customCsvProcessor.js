@@ -18,8 +18,8 @@ export const customCsvProcessor = {
                 // Check if the required core columns exist in the row
                 if (!row.Dates) return;
                 
-                // Assuming date is in YYYY/MM/DD format
-                const rawDate = row.Dates.trim();
+                // Normalize date to ISO YYYY-MM-DD format
+                const rawDate = row.Dates.trim().replace(/\//g, '-');
                 const description = (row.Descriptions || row.Categories || row.Group || 'Unknown').trim();
                 
                 // Parse Debit and Credit

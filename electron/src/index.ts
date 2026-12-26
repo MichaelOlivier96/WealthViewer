@@ -92,7 +92,9 @@ ipcMain.handle('load-db-backup', async () => {
   try {
     if (fs.existsSync(STORAGE_PATH)) {
       const data = fs.readFileSync(STORAGE_PATH);
-      return { success: true, data: data.buffer };
+      // Slice the exact byte range to avoid returning extra pooled ArrayBuffer bytes
+      const exactBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+      return { success: true, data: exactBuffer };
     }
     return { success: false, error: 'No backup found' };
   } catch (err) {

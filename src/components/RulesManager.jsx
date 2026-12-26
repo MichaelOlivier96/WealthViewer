@@ -1,35 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { sqliteClient } from '../db/sqliteClient';
-import { useStagingStore } from '../store/useStagingStore';
+import { useFinanceStore } from '../store/useFinanceStore';
 import { Trash2, Plus, ShieldCheck } from 'lucide-react';
-import { categorizationEngine } from '../logic/categorizationEngine';
 
 export function RulesManager() {
-  const [rules, setRules] = useState([]);
+  const rules = useFinanceStore((s) => s.rules);
+  const categories = useFinanceStore((s) => s.categories);
+  const loadRules = useFinanceStore((s) => s.loadRules);
   const [newKeyword, setNewKeyword] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
-  const { categories } = useStagingStore();
-
-  const loadRules = async () => {
-    const rows = await sqliteClient.query(`
-      SELECT r.id, r.keyword, c.name as category_name 
-      FROM category_rules r
-      JOIN categories c ON r.category_id = c.id
-      ORDER BY r.keyword ASC
-    `);
-    setRules(rows);
-    categorizationEngine.loadRules(); // Refresh the engine too
-  };
 
   useEffect(() => {
     loadRules();
     if (categories.length > 0 && !selectedCategory) {
       setSelectedCategory(categories[0].name);
     }
-  }, [categories]);
+  }, [categories, loadRules, selectedCategory]);
 
   const addRule = async () => {
-    if (!newKeyword || !selectedCategory) return;
+    const trimmedKeyword = newKeyword.trim();
+    if (!trimmedKeyword || !selectedCategory) return;
     
     const cat = categories.find(c => c.name === selectedCategory);
     if (!cat) return;
@@ -37,7 +27,7 @@ export function RulesManager() {
     try {
       await sqliteClient.execute(
         'INSERT OR REPLACE INTO category_rules (keyword, category_id) VALUES (?, ?)',
-        [newKeyword.toUpperCase(), cat.id]
+        [trimmedKeyword.toUpperCase(), cat.id]
       );
       setNewKeyword('');
       loadRules();

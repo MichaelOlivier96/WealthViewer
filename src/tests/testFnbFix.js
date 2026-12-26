@@ -1,11 +1,11 @@
 import fs from 'fs';
-import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { fnbProcessor } from '../processors/fnbProcessor.js';
+import { pdfProcessor } from '../processors/pdfProcessor.js';
 
 async function test() {
   const filePath = process.env.TEST_STATEMENT_PATH || './scripts/sample_statement.pdf';
-  const data = fs.readFileSync(filePath).buffer;
-  const result = await fnbProcessor.process(data);
+  const data = fs.readFileSync(filePath);
+  const exactBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+  const result = await pdfProcessor.process(exactBuffer, 'fnb_current');
   
   console.log(`Parsed ${result.transactions.length} transactions.`);
   result.transactions.forEach(tx => {

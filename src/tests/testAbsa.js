@@ -27,7 +27,7 @@ const testAbsa = (csvData) => {
         return;
       }
 
-      const date = `${rawDate.slice(0, 4)}/${rawDate.slice(4, 6)}/${rawDate.slice(6, 8)}`;
+      const date = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
       const amount = toCents(rawAmount);
 
       transactions.push({
